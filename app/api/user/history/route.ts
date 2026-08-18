@@ -9,6 +9,9 @@
  *        newest-timestamp-wins; never a blind overwrite).
  * POST — alias of PUT (used by navigator.sendBeacon on page leave, which
  *        only supports POST).
+ * DELETE — remove specific shows (body { showIdentifiers: string[] }) or
+ *        clear the whole list (body { clear: true }). Best-effort deletion:
+ *        a stale device's pull merge (union) can still resurrect an entry.
  *
  * Session/profileId come exclusively from the signed server cookie — the
  * client can never pick another profile's key.
@@ -20,6 +23,7 @@ import { getServerSession } from '@/lib/server/auth';
 import { getRedisClient } from '@/lib/server/redis';
 import {
   extractHistoryItems,
+  historyItemKey,
   mergeHistoryItems,
   sanitizeHistoryItems,
   toHistoryEnvelope,
@@ -137,4 +141,68 @@ export async function PUT(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   return handleWrite(request);
+}
+
+async function handleDelete(request: NextRequest): Promise<NextResponse> {
+  const session = await getServerSession(request);
+  const profileId = session?.profileId;
+
+  if (!profileId) {
+    return authenticationRequiredResponse();
+  }
+
+  const redis = getRedisClient();
+  if (!redis) {
+    return syncUnavailableResponse();
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const record = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const clear = record.clear === true;
+  const rawKeys = Array.isArray(record.showIdentifiers) ? record.showIdentifiers : [];
+  const keys = rawKeys
+    .filter((key): key is string => typeof key === 'string')
+    .map((key) => key.trim())
+    .filter((key) => key.length > 0);
+
+  if (!clear && keys.length === 0) {
+    return NextResponse.json(
+      { error: 'Provide showIdentifiers to delete or clear: true' },
+      { status: 400 }
+    );
+  }
+
+  const key = historyKey(profileId);
+
+  try {
+    const existingRaw = await redis.get(key);
+    const existing = extractHistoryItems(existingRaw);
+
+    // Match by canonical key so legacy title-variant entries are removed too.
+    const targetKeys = new Set(keys);
+    const remaining = clear
+      ? []
+      : existing.filter((item) => !targetKeys.has(historyItemKey(item)));
+
+    const now = Date.now();
+    await redis.set(key, toHistoryEnvelope(remaining, now));
+
+    return NextResponse.json({
+      success: true,
+      data: { updatedAt: now, count: remaining.length },
+    });
+  } catch (error) {
+    console.error('History delete error:', error);
+    return NextResponse.json({ error: 'Failed to delete history' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  return handleDelete(request);
 }

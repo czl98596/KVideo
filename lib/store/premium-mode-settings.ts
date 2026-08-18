@@ -53,7 +53,7 @@ function getDefaultModeSettings(): ModeSettings {
     fullscreenType: 'auto',
     proxyMode: 'retry',
     realtimeLatency: false,
-    searchDisplayMode: 'normal',
+    searchDisplayMode: 'grouped',
     episodeReverseOrder: false,
     rememberScrollPosition: true,
     personalizedRecommendations: true,

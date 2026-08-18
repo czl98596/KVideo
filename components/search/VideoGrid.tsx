@@ -7,6 +7,7 @@ import { VideoGroupCard, GroupedVideo } from './VideoGroupCard';
 import { settingsStore } from '@/lib/store/settings-store';
 import { Video } from '@/lib/types';
 import { useResolutionProbe } from '@/lib/hooks/useResolutionProbe';
+import { groupVideosByCanonicalTitle } from '@/lib/utils/group-videos';
 
 interface VideoGridProps {
   videos: Video[];
@@ -83,19 +84,12 @@ export const VideoGrid = memo(function VideoGrid({
     return videos.map(v => ({ id: String(v.vod_id), source: v.source }));
   }, [videos, displayMode]);
 
-  // Group videos by name when in grouped mode
+  // Group videos by canonical name when in grouped mode, so cross-source
+  // title variants ("狂飙" / "狂飙(2023)" / "狂飙 4K") collapse into one group.
   const groupedVideos = useMemo<GroupedVideo[]>(() => {
     if (displayMode !== 'grouped') return [];
 
-    const groups = new Map<string, Video[]>();
-
-    videos.forEach(video => {
-      const name = video.vod_name.toLowerCase().trim();
-      if (!groups.has(name)) {
-        groups.set(name, []);
-      }
-      groups.get(name)!.push(video);
-    });
+    const groups = groupVideosByCanonicalTitle(videos);
 
     return Array.from(groups.entries()).map(([, groupVideos]) => {
       // Sort by latency (lowest first) 

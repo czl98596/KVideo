@@ -14,6 +14,7 @@ import { HistoryList } from './HistoryList';
 import { HistoryFooter } from './HistoryFooter';
 import { trapFocus } from '@/lib/accessibility/focus-management';
 import { useFloatingButtonPosition } from '@/lib/hooks/useFloatingButtonPosition';
+import { clearCloudHistory, deleteCloudHistory } from '@/lib/history/cloud-history';
 
 export function WatchHistorySidebar({ isPremium = false }: { isPremium?: boolean }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -77,8 +78,10 @@ export function WatchHistorySidebar({ isPremium = false }: { isPremium?: boolean
   const confirmDelete = () => {
     if (deleteConfirm.isClearAll) {
       clearHistory();
+      clearCloudHistory();
     } else if (deleteConfirm.showIdentifier) {
       removeFromHistory(deleteConfirm.showIdentifier);
+      deleteCloudHistory([deleteConfirm.showIdentifier]);
     }
     setDeleteConfirm({ isOpen: false });
   };

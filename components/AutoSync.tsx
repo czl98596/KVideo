@@ -5,6 +5,7 @@ import { useFavoritesStore } from '@/lib/store/favorites-store';
 import { useCloudSync } from '@/lib/hooks/useCloudSync';
 import { useConfigSync } from '@/lib/hooks/useConfigSync';
 import { useHistorySync } from '@/lib/hooks/useHistorySync';
+import { useSearchHistorySync } from '@/lib/hooks/useSearchHistorySync';
 import { getSession } from '@/lib/store/auth-store';
 
 // 防抖函数，防止频繁请求
@@ -25,6 +26,10 @@ export function AutoSync() {
   // Watch history + playback progress sync — per-show timestamp merge,
   // debounced push, page-leave flush (see lib/hooks/useHistorySync.ts)
   useHistorySync();
+
+  // Search history sync — server-authoritative pull + incremental diff push
+  // (see lib/hooks/useSearchHistorySync.ts)
+  useSearchHistorySync();
 
   useEffect(() => {
     const session = getSession();

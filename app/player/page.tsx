@@ -11,6 +11,7 @@ import type { VideoSource } from '@/lib/types';
 import type { VideoResolutionInfo } from '@/components/player/hooks/useVideoResolution';
 import { useResolutionProbe } from '@/lib/hooks/useResolutionProbe';
 import { setCachedResolution } from '@/lib/player/resolution-cache';
+import { useAutoSourceSelection } from '@/lib/hooks/useAutoSourceSelection';
 import { useVideoPlayer } from '@/lib/hooks/useVideoPlayer';
 import { useHistory } from '@/lib/store/history-store';
 import { FavoritesSidebar } from '@/components/favorites/FavoritesSidebar';
@@ -184,6 +185,17 @@ function PlayerContent() {
   useEffect(() => {
     groupedSourcesRef.current = groupedSources;
   }, [groupedSources]);
+
+  // Automatically re-measure all sources once on entry and switch to the
+  // lowest-latency one (preserving episode / gs / premium params).
+  useAutoSourceSelection({
+    sources: groupedSources,
+    currentSource: source || '',
+    title: title || '',
+    episode: currentEpisode,
+    gsKey,
+    isPremium,
+  });
 
   // Retry pending fallback when discovered sources arrive
   useEffect(() => {

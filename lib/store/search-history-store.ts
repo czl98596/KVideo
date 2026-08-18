@@ -24,6 +24,15 @@ interface SearchHistoryStore {
   removeFromSearchHistory: (query: string) => void;
   clearSearchHistory: () => void;
   getRecentSearches: (limit?: number) => SearchHistoryItem[];
+  /**
+   * Read the full current search history (needed by the cloud sync hook).
+   */
+  getSearchHistoryItems: () => SearchHistoryItem[];
+  /**
+   * Replace the local search history wholesale (used when pulling the
+   * server-authoritative list from the cloud).
+   */
+  importSearchHistory: (history: SearchHistoryItem[]) => void;
 }
 
 /**
@@ -105,6 +114,12 @@ const createSearchHistoryStore = (name: string) =>
         getRecentSearches: (limit = 10) => {
           const history = get().searchHistory;
           return history.slice(0, limit);
+        },
+
+        getSearchHistoryItems: () => get().searchHistory,
+
+        importSearchHistory: (history) => {
+          set({ searchHistory: history });
         },
       }),
       {

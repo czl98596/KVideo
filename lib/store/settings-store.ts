@@ -138,7 +138,7 @@ function getDefaultAppSettings(): AppSettings {
     adFilterMode: 'heuristic',
     adKeywords: [],
     realtimeLatency: false,
-    searchDisplayMode: 'normal',
+    searchDisplayMode: 'grouped',
     episodeReverseOrder: false,
     fullscreenType: 'auto',
     proxyMode: 'retry',
