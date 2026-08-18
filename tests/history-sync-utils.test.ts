@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import {
   MAX_HISTORY_ITEMS,
+  canonicalizeTitle,
   compactHistoryItems,
   extractHistoryItems,
+  historyItemKey,
   historyStateEqual,
   historyStateFingerprint,
   mergeHistoryItems,
@@ -152,4 +154,52 @@ test('truncateHistoryItemsForSize keeps newest items within budget', () => {
   const truncated = truncateHistoryItemsForSize(items, JSON.stringify([items[2]]).length + 40);
   assert.ok(truncated.length >= 1);
   assert.equal(truncated[0].title, 'Newer');
+});
+
+test('canonicalizeTitle collapses cross-source title variants', () => {
+  const base = canonicalizeTitle('狂飙');
+  assert.equal(canonicalizeTitle('狂飙(2023)'), base);
+  assert.equal(canonicalizeTitle('狂飙 4K'), base);
+  assert.equal(canonicalizeTitle('狂飙[国语]'), base);
+  assert.equal(canonicalizeTitle('狂飙 1080P'), base);
+  assert.equal(canonicalizeTitle('狂飙（2023）'), base); // full-width parens
+  assert.equal(canonicalizeTitle('　狂飙　高清　'), base); // ideographic spaces
+});
+
+test('canonicalizeTitle keeps seasons and in-title numbers', () => {
+  assert.equal(canonicalizeTitle('权力的游戏 第1季'), '权力的游戏 第1季');
+  assert.equal(canonicalizeTitle('权力的游戏 S1'), '权力的游戏 s1');
+  assert.notEqual(
+    canonicalizeTitle('权力的游戏 第1季'),
+    canonicalizeTitle('权力的游戏 第2季')
+  );
+  assert.equal(canonicalizeTitle('流浪地球2'), '流浪地球2');
+  assert.equal(canonicalizeTitle('战狼2'), '战狼2');
+  assert.equal(canonicalizeTitle('银翼杀手2049'), '银翼杀手2049');
+});
+
+test('historyItemKey merges title variants into one key', () => {
+  assert.equal(historyItemKey({ title: '狂飙' }), historyItemKey({ title: '狂飙(2023)' }));
+  assert.equal(historyItemKey({ title: '狂飙 4K' }), historyItemKey({ title: '狂飙[国语]' }));
+  assert.notEqual(
+    historyItemKey({ title: '权力的游戏 第1季' }),
+    historyItemKey({ title: '权力的游戏 第2季' })
+  );
+});
+
+test('mergeHistoryItems collapses title-variant entries into one record', () => {
+  const a = makeItem({ title: '狂飙', timestamp: 100, playbackPosition: 500 });
+  const b = makeItem({ title: '狂飙(2023)', timestamp: 200, playbackPosition: 800 });
+  const merged = mergeHistoryItems([a], [b]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].playbackPosition, 800);
+  assert.equal(merged[0].showIdentifier, 'title:狂飙');
+});
+
+test('canonicalizeTitle strips composite and glued noise suffixes', () => {
+  const base = canonicalizeTitle('狂飙');
+  assert.equal(canonicalizeTitle('狂飙(国语中字)'), base);
+  assert.equal(canonicalizeTitle('狂飙 1080P国语'), base);
+  assert.equal(canonicalizeTitle('狂飙4K'), base); // glued ASCII quality
+  assert.equal(canonicalizeTitle('三体高清'), '三体'); // glued CJK quality
 });

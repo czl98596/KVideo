@@ -10,6 +10,8 @@ import { clearSegmentsForUrl, clearAllCache } from '@/lib/utils/cacheManager';
 import { profiledKey } from '@/lib/utils/profile-storage';
 import {
   MAX_HISTORY_ITEMS,
+  hasUsablePlayback,
+  historyItemKey,
   historyStateEqual,
   mergeHistoryItems,
 } from '@/lib/history/sync-utils';
@@ -54,55 +56,21 @@ interface HistoryActions {
 interface HistoryStore extends HistoryState, HistoryActions { }
 
 /**
- * Generate unique identifier for deduplication (source-agnostic)
+ * Generate unique identifier for deduplication (source-agnostic).
+ * Derived from the canonical title so title variants across sources
+ * (year / quality / language suffixes) collapse into the same entry.
  */
 function generateShowIdentifier(title: string): string {
-  return `title:${title.toLowerCase().trim()}`;
+  return historyItemKey({ title });
 }
 
 /**
- * Migrate v1 history entries to v2 (merge entries with same title)
+ * Migrate legacy history entries: re-key by canonical title and collapse
+ * same-show duplicates (placeholder entries never overwrite real progress).
+ * Reuses the shared merge so migration semantics match cloud merge exactly.
  */
 function migrateHistory(history: VideoHistoryItem[]): VideoHistoryItem[] {
-  const merged = new Map<string, VideoHistoryItem>();
-
-  for (const item of history) {
-    const newId = generateShowIdentifier(item.title);
-
-    const existing = merged.get(newId);
-    if (existing) {
-      // Keep the more recent entry, merge sourceMap
-      const isNewer = item.timestamp > existing.timestamp;
-      const mergedSourceMap = {
-        ...(existing.sourceMap || { [existing.source]: existing.videoId }),
-        ...(item.sourceMap || { [item.source]: item.videoId }),
-      };
-
-      merged.set(newId, {
-        ...(isNewer ? item : existing),
-        showIdentifier: newId,
-        sourceMap: mergedSourceMap,
-        // Keep newer playback state
-        playbackPosition: isNewer ? item.playbackPosition : existing.playbackPosition,
-        duration: isNewer ? item.duration : existing.duration,
-        episodeIndex: isNewer ? item.episodeIndex : existing.episodeIndex,
-        url: isNewer ? item.url : existing.url,
-        source: isNewer ? item.source : existing.source,
-        videoId: isNewer ? item.videoId : existing.videoId,
-        timestamp: Math.max(item.timestamp, existing.timestamp),
-        episodes: (isNewer ? item.episodes : existing.episodes) || [],
-        poster: isNewer ? (item.poster || existing.poster) : (existing.poster || item.poster),
-      });
-    } else {
-      merged.set(newId, {
-        ...item,
-        showIdentifier: newId,
-        sourceMap: item.sourceMap || { [item.source]: item.videoId },
-      });
-    }
-  }
-
-  return Array.from(merged.values()).sort((a, b) => b.timestamp - a.timestamp);
+  return mergeHistoryItems([], history);
 }
 
 const createHistoryStore = (name: string) =>
@@ -142,16 +110,24 @@ const createHistoryStore = (name: string) =>
                 [source]: videoId,
               };
 
+              // Placeholder protection (mirrors the cloud merge rule): a
+              // "page just opened" write (duration <= 0) must never wipe the
+              // real playback state already stored under the same canonical
+              // title. Source/videoId/url still advance to the current source
+              // (the "single memory point follows the current source" rule).
+              const isPlaceholder = duration <= 0;
+              const keepExistingPlayback = isPlaceholder && hasUsablePlayback(existing);
+
               // Update existing item and move to top
               const updatedItem: VideoHistoryItem = {
                 ...existing,
                 videoId,
                 source,
                 url,
-                episodeIndex,
-                playbackPosition,
-                duration,
-                timestamp,
+                episodeIndex: keepExistingPlayback ? existing.episodeIndex : episodeIndex,
+                playbackPosition: keepExistingPlayback ? existing.playbackPosition : playbackPosition,
+                duration: keepExistingPlayback ? existing.duration : duration,
+                timestamp: keepExistingPlayback ? existing.timestamp : timestamp,
                 sourceMap: mergedSourceMap,
                 episodes: episodes.length > 0 ? episodes : existing.episodes,
                 poster: poster || existing.poster,
@@ -244,10 +220,11 @@ const createHistoryStore = (name: string) =>
       }),
       {
         name,
-        version: 2,
+        version: 3,
         migrate: (persistedState, version: number) => {
-          if (version < 2) {
-            // Migrate from v1: merge entries with same normalized title
+          if (version < 3) {
+            // Migrate from v1/v2: re-key by canonical title and collapse
+            // same-show duplicates (e.g. "狂飙" + "狂飙(2023)").
             const rawHistory = (persistedState as { viewingHistory?: unknown } | null)?.viewingHistory;
             const oldHistory = Array.isArray(rawHistory) ? rawHistory as VideoHistoryItem[] : [];
             return {

@@ -111,14 +111,133 @@ function normalizeSourceMap(value: unknown): Record<string, string | number> {
   return result;
 }
 
+/** Map full-width ASCII (U+FF01–U+FF5E) and ideographic space (U+3000) to half-width. */
+function toHalfWidth(input: string): string {
+  return input
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\u3000/g, ' ');
+}
+
+const YEAR_SUFFIX_RE = /^\d{4}年?$/;
+
+// Trailing tokens that describe a *variant* of the same show rather than a
+// different show: source quality, language/subtitle, and edition markers.
+const NOISE_SUFFIXES = new Set<string>([
+  // resolution / quality
+  '4k', '8k', '2k', '2160p', '1080p', '1080i', '720p', '480p', '360p',
+  'hd', 'fhd', 'uhd', 'qhd', 'bd', 'dvd', 'hdr', 'hdr10', 'dolby', '杜比',
+  '高清', '超清', '蓝光', '标清', '1080p高清', '4k高清', '蓝光高清',
+  // language / subtitle
+  '国语', '粤语', '中字', '中文字幕', '中英双字', '双语', '国粤双语',
+  '普通话', '国配', '粤配', '字幕版', '配音版', '国语版', '粤语版',
+  // edition
+  '完整版', '未删减', '无删减', '删减版', '加长版', '导演剪辑版', '剧场版',
+  '重制版', '修复版', '特别篇', '合集',
+]);
+
+// Longest-first so composite tokens ("国语版", "1080p高清") are stripped before
+// their shorter components ("国语", "1080p") and leave no orphaned fragment.
+const NOISE_SUFFIXES_LONGEST_FIRST = [...NOISE_SUFFIXES].sort((a, b) => b.length - a.length);
+
+function isNoiseSuffix(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+
+  const lower = trimmed.toLowerCase();
+
+  if (YEAR_SUFFIX_RE.test(lower)) {
+    const year = Number.parseInt(lower, 10);
+    if (year >= 1888 && year <= 2100) return true;
+  }
+  if (NOISE_SUFFIXES.has(lower)) return true;
+
+  // Separator-joined composite: "国语/中字", "4K·国语", "高清 | 中字"
+  const parts = lower.split(/[\s·/|｜]+/).filter(Boolean);
+  if (parts.length > 1 && parts.every((part) => NOISE_SUFFIXES.has(part))) {
+    return true;
+  }
+
+  // Glued composite: "国语中字", "1080P国语", "2023国语". Removing every
+  // noise token must leave nothing but an optional year.
+  let rest = lower;
+  for (const suffix of NOISE_SUFFIXES_LONGEST_FIRST) {
+    while (rest.includes(suffix)) {
+      rest = rest.replace(suffix, '');
+    }
+  }
+  return !rest || YEAR_SUFFIX_RE.test(rest);
+}
+
+/**
+ * Strip trailing noise tokens (year / quality / language / edition) that make
+ * the *same* show appear under different titles across sources:
+ *   "狂飙" == "狂飙(2023)" == "狂飙 4K" == "狂飙[国语]"
+ * Season markers ("第X季", "S1") and in-title numbers are deliberately kept.
+ */
+function stripTrailingNoise(input: string): string {
+  let result = input.trim();
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+
+    // Trailing bracketed token: (…) / […] / （…） / 【…】
+    const bracket = result.match(/[(\[【（]([^)\]】）]*)[)\]】）]\s*$/);
+    if (bracket && bracket.index !== undefined) {
+      const inner = bracket[1].trim();
+      if (isNoiseSuffix(inner)) {
+        result = result.slice(0, bracket.index).trim();
+        changed = true;
+        continue;
+      }
+    }
+
+    // Trailing whitespace-separated token ("狂飙 4K")
+    const word = result.match(/\s+([^\s]+)$/);
+    if (word && word.index !== undefined && isNoiseSuffix(word[1])) {
+      result = result.slice(0, word.index).trim();
+      changed = true;
+      continue;
+    }
+
+    // Trailing glued noise token without a separator ("狂飙4K", "三体高清")
+    let gluedStripped = false;
+    for (const suffix of NOISE_SUFFIXES_LONGEST_FIRST) {
+      if (result.toLowerCase().endsWith(suffix) && result.length > suffix.length) {
+        const prefix = result.slice(0, result.length - suffix.length).trim();
+        if (prefix) {
+          result = prefix;
+          changed = true;
+          gluedStripped = true;
+          break;
+        }
+      }
+    }
+    if (gluedStripped) continue;
+  }
+
+  return result;
+}
+
+/**
+ * Canonicalize a show title for cross-source/cross-device matching.
+ * Same show with different source title variants → same canonical title.
+ */
+export function canonicalizeTitle(title: string): string {
+  return stripTrailingNoise(toHalfWidth(title))
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Derive the stable cross-device merge key for a history item.
- * Always derived from the title so devices with different
- * `showIdentifier` encodings still merge into the same entry.
+ * Always derived from the canonical title so devices with different
+ * `showIdentifier` encodings or source title variants still merge.
  */
 export function historyItemKey(item: Pick<VideoHistoryItem, 'title'>): string {
-  const normalized = item.title.trim().toLowerCase();
-  return `title:${normalized}`;
+  const canonical = canonicalizeTitle(item.title);
+  return `title:${canonical || item.title.trim().toLowerCase()}`;
 }
 
 /**
@@ -294,7 +413,9 @@ export function mergeHistoryItems(base: VideoHistoryItem[], incoming: VideoHisto
     const key = historyItemKey(item);
     const existing = merged.get(key);
     if (!existing) {
-      merged.set(key, item);
+      // Normalize showIdentifier to the canonical key so the field always
+      // matches `historyItemKey` even for legacy title-variant entries.
+      merged.set(key, { ...item, showIdentifier: key });
       return;
     }
     merged.set(key, pickNewer(existing, item));

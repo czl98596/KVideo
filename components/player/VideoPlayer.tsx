@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useHistory } from '@/lib/store/history-store';
+import { historyItemKey } from '@/lib/history/sync-utils';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { VideoPlayerError } from './VideoPlayerError';
 import { VideoPlayerEmpty } from './VideoPlayerEmpty';
@@ -75,10 +76,12 @@ export function VideoPlayer({
 
     if (!videoId) return 0;
 
-    // Match by normalized title + episode index (source-agnostic)
-    const normalizedTitle = title.toLowerCase().trim();
+    // Match by canonical title + episode index (source-agnostic), so a
+    // source whose title variant differs ("狂飙(2023)" vs "狂飙 4K") still
+    // restores progress recorded under another source.
+    const targetKey = historyItemKey({ title });
     const historyItem = viewingHistory.find(item =>
-      item.title.toLowerCase().trim() === normalizedTitle &&
+      historyItemKey(item) === targetKey &&
       item.episodeIndex === currentEpisode
     );
 

@@ -56,7 +56,9 @@ export async function GET(request: NextRequest) {
 
   try {
     const stored = await redis.get(historyKey(profileId));
-    const items = extractHistoryItems(stored);
+    // Collapse legacy title-variant entries under the canonical key
+    // (e.g. "狂飙" / "狂飙(2023)" / "狂飙 4K" merge into one record).
+    const items = mergeHistoryItems([], extractHistoryItems(stored));
 
     if (items.length === 0) {
       return NextResponse.json({ success: true, data: null });
@@ -111,6 +113,9 @@ async function handleWrite(request: NextRequest): Promise<NextResponse> {
   try {
     const existingRaw = await redis.get(key);
     const existing = extractHistoryItems(existingRaw);
+    // mergeHistoryItems keys by canonical title, so legacy title-variant
+    // entries stored under the old key are collapsed into a single record
+    // on write (automatic one-time convergence).
     const merged = mergeHistoryItems(existing, incoming);
 
     const now = Date.now();
