@@ -1,0 +1,135 @@
+/**
+ * User Watch History Sync API Route (Edge Runtime)
+ *
+ * Cross-device viewing history + playback progress storage, backed by
+ * Upstash Redis under `user:history:<profileId>`.
+ *
+ * GET  — read the profile's cloud history.
+ * PUT  — merge a client's full history into the stored history (per-show,
+ *        newest-timestamp-wins; never a blind overwrite).
+ * POST — alias of PUT (used by navigator.sendBeacon on page leave, which
+ *        only supports POST).
+ *
+ * Session/profileId come exclusively from the signed server cookie — the
+ * client can never pick another profile's key.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import { authenticationRequiredResponse } from '@/lib/server/api-responses';
+import { getServerSession } from '@/lib/server/auth';
+import { getRedisClient } from '@/lib/server/redis';
+import {
+  extractHistoryItems,
+  mergeHistoryItems,
+  sanitizeHistoryItems,
+  toHistoryEnvelope,
+} from '@/lib/history/sync-utils';
+
+export const runtime = 'edge';
+
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024; // 8MB cap against absurd payloads
+
+function historyKey(profileId: string): string {
+  const safe = profileId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `user:history:${safe}`;
+}
+
+function syncUnavailableResponse() {
+  return NextResponse.json(
+    { error: 'Server-side sync is not configured on this deployment' },
+    { status: 503 }
+  );
+}
+
+export async function GET(request: NextRequest) {
+  const session = await getServerSession(request);
+  const profileId = session?.profileId;
+
+  if (!profileId) {
+    return authenticationRequiredResponse();
+  }
+
+  const redis = getRedisClient();
+  if (!redis) {
+    return syncUnavailableResponse();
+  }
+
+  try {
+    const stored = await redis.get(historyKey(profileId));
+    const items = extractHistoryItems(stored);
+
+    if (items.length === 0) {
+      return NextResponse.json({ success: true, data: null });
+    }
+
+    const storedUpdatedAt = (stored as { updatedAt?: unknown } | null)?.updatedAt;
+    const updatedAt = typeof storedUpdatedAt === 'number' ? storedUpdatedAt : Date.now();
+
+    return NextResponse.json({
+      success: true,
+      data: toHistoryEnvelope(items, updatedAt),
+    });
+  } catch (error) {
+    console.error('History read error:', error);
+    return NextResponse.json({ error: 'Failed to read history' }, { status: 500 });
+  }
+}
+
+async function handleWrite(request: NextRequest): Promise<NextResponse> {
+  const session = await getServerSession(request);
+  const profileId = session?.profileId;
+
+  if (!profileId) {
+    return authenticationRequiredResponse();
+  }
+
+  const contentLength = request.headers.get('content-length');
+  if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
+    return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+  }
+
+  const redis = getRedisClient();
+  if (!redis) {
+    return syncUnavailableResponse();
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  // Accept { items: [...] } or a bare array
+  const rawItems = body && typeof body === 'object' && Array.isArray((body as Record<string, unknown>).items)
+    ? (body as Record<string, unknown>).items
+    : body;
+
+  const incoming = sanitizeHistoryItems(rawItems);
+  const key = historyKey(profileId);
+
+  try {
+    const existingRaw = await redis.get(key);
+    const existing = extractHistoryItems(existingRaw);
+    const merged = mergeHistoryItems(existing, incoming);
+
+    const now = Date.now();
+    await redis.set(key, toHistoryEnvelope(merged, now));
+
+    return NextResponse.json({
+      success: true,
+      data: { updatedAt: now, count: merged.length },
+    });
+  } catch (error) {
+    console.error('History write error:', error);
+    return NextResponse.json({ error: 'Failed to save history' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  return handleWrite(request);
+}
+
+export async function POST(request: NextRequest) {
+  return handleWrite(request);
+}
