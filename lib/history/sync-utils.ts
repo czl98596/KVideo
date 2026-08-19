@@ -133,11 +133,16 @@ const NOISE_SUFFIXES = new Set<string>([
   // edition
   '完整版', '未删减', '无删减', '删减版', '加长版', '导演剪辑版', '剧场版',
   '重制版', '修复版', '特别篇', '合集',
+  // episode-count / progress markers (no number)
+  '全集', '完结',
 ]);
 
 // Longest-first so composite tokens ("国语版", "1080p高清") are stripped before
 // their shorter components ("国语", "1080p") and leave no orphaned fragment.
 const NOISE_SUFFIXES_LONGEST_FIRST = [...NOISE_SUFFIXES].sort((a, b) => b.length - a.length);
+
+// Episode-count / progress markers with a number: "全39集", "39集全", "更新至39集".
+const EPISODE_PROGRESS_RE = /^(全\s*\d+\s*集|\d+\s*集\s*全|更新[至到]\s*\d+\s*集|已完结)$/;
 
 function isNoiseSuffix(token: string): boolean {
   const trimmed = token.trim();
@@ -149,6 +154,7 @@ function isNoiseSuffix(token: string): boolean {
     const year = Number.parseInt(lower, 10);
     if (year >= 1888 && year <= 2100) return true;
   }
+  if (EPISODE_PROGRESS_RE.test(lower)) return true;
   if (NOISE_SUFFIXES.has(lower)) return true;
 
   // Separator-joined composite: "国语/中字", "4K·国语", "高清 | 中字"

@@ -52,7 +52,6 @@ export function useAutoSourceSelection({
     ranRef.current = true;
 
     let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const run = async () => {
       const settings = settingsStore.getSettings();
@@ -65,7 +64,7 @@ export function useAutoSourceSelection({
           if (!baseUrl) return { source: source.source, latency: Number.POSITIVE_INFINITY };
 
           const controller = new AbortController();
-          timeoutId = setTimeout(() => controller.abort(), PING_TIMEOUT_MS);
+          const timer = setTimeout(() => controller.abort(), PING_TIMEOUT_MS);
           try {
             const response = await fetch('/api/ping', {
               method: 'POST',
@@ -85,7 +84,7 @@ export function useAutoSourceSelection({
           } catch {
             return { source: source.source, latency: Number.POSITIVE_INFINITY };
           } finally {
-            if (timeoutId) clearTimeout(timeoutId);
+            clearTimeout(timer);
           }
         })
       );
@@ -129,7 +128,6 @@ export function useAutoSourceSelection({
 
     return () => {
       cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
     };
   }, [sources, currentSource, title, episode, gsKey, isPremium, router]);
 }

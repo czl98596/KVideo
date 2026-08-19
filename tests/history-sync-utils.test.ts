@@ -203,3 +203,15 @@ test('canonicalizeTitle strips composite and glued noise suffixes', () => {
   assert.equal(canonicalizeTitle('狂飙4K'), base); // glued ASCII quality
   assert.equal(canonicalizeTitle('三体高清'), '三体'); // glued CJK quality
 });
+
+test('canonicalizeTitle strips episode-count / progress markers', () => {
+  const base = canonicalizeTitle('狂飙');
+  assert.equal(canonicalizeTitle('狂飙 全39集'), base);
+  assert.equal(canonicalizeTitle('狂飙(更新至39集)'), base);
+  assert.equal(canonicalizeTitle('狂飙 39集全'), base);
+  assert.equal(canonicalizeTitle('狂飙 全集'), base);
+  assert.equal(canonicalizeTitle('狂飙 已完结'), base);
+  assert.equal(canonicalizeTitle('狂飙 完结'), base);
+  // In-title numbers are still preserved.
+  assert.equal(canonicalizeTitle('流浪地球2'), '流浪地球2');
+});

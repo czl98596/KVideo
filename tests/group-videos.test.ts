@@ -26,6 +26,18 @@ test('groups cross-source title variants into one canonical group', () => {
   assert.equal(groups.get('狂飙')?.length, 3);
 });
 
+test('groups episode-progress title variants into one group', () => {
+  const videos = [
+    makeVideo({ vod_id: 1, vod_name: '狂飙', source: 'zuida' }),
+    makeVideo({ vod_id: 2, vod_name: '狂飙 全39集', source: 'feifan' }),
+    makeVideo({ vod_id: 3, vod_name: '狂飙(更新至39集)', source: 'wolong' }),
+    makeVideo({ vod_id: 4, vod_name: '狂飙 全集', source: 'renren' }),
+  ];
+  const groups = groupVideosByCanonicalTitle(videos);
+  assert.equal(groups.size, 1);
+  assert.equal(groups.get('狂飙')?.length, 4);
+});
+
 test('keeps distinct shows separate even with shared keywords', () => {
   const videos = [
     makeVideo({ vod_name: '权力的游戏 第1季' }),
